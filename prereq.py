@@ -62,14 +62,37 @@ def check_warn(name, note):
 
 # The Semgrep Guardian plugin's manifest name. It ships from Semgrep's own
 # marketplace (github.com/semgrep/guardian) as semgrep@semgrep-marketplace, both
-# via MDM and in the demo container -- but match on the name, not the key, so a
-# plugin installed from some other marketplace still satisfies the check.
+# via MDM and in the demo container -- but match on the manifest name, not the
+# installed_plugins.json key, so a plugin installed from some other marketplace
+# (e.g. semgrep-guardian@anthropic-plugin-directory) still satisfies the check.
 GUARDIAN_PLUGIN_NAME = "semgrep"
 INSTALLED_PLUGINS = os.path.expanduser("~/.claude/plugins/installed_plugins.json")
 GUARDIAN_YML = os.path.expanduser("~/.semgrep/guardian.yml")
 
 # Preference order when the plugin is installed at more than one scope
 SCOPE_RANK = {"managed": 0, "user": 1, "project": 2}
+
+
+def plugin_manifest_name(key, entry):
+    """Return the plugin's manifest name, read from its .claude-plugin/plugin.json.
+
+    The installed_plugins.json key is <directory-name>@<marketplace>, and the
+    directory name need not match the manifest: Anthropic's plugin directory
+    installs Guardian as semgrep-guardian@anthropic-plugin-directory while its
+    manifest still says "semgrep". Fall back to the key's name part when the
+    manifest can't be read (e.g. a stale installPath).
+    """
+    install_path = entry.get("installPath", "")
+    if install_path:
+        manifest = os.path.join(install_path, ".claude-plugin", "plugin.json")
+        try:
+            with open(manifest) as f:
+                name = json.load(f).get("name")
+            if isinstance(name, str) and name:
+                return name
+        except (json.JSONDecodeError, OSError, AttributeError):
+            pass
+    return key.split("@")[0]
 
 
 def find_guardian_plugin():
@@ -88,11 +111,13 @@ def find_guardian_plugin():
 
     candidates = []
     for key, entries in data.get("plugins", {}).items():
-        if key.split("@")[0] != GUARDIAN_PLUGIN_NAME:
-            continue
         if isinstance(entries, dict):
             entries = [entries]
         for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            if plugin_manifest_name(key, entry) != GUARDIAN_PLUGIN_NAME:
+                continue
             candidates.append((SCOPE_RANK.get(entry.get("scope"), 9), key, entry))
 
     if not candidates:
